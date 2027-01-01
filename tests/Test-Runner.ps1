@@ -92,10 +92,11 @@ New-Item -ItemType Directory -Path $v2static | Out-Null
     claims=@(@{target='sub/Generated.ini'; location='extra'})
 } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath "$v2static\plugin.json" -Encoding utf8
 @('@echo off','if not "%1 %2"=="enable static" exit /b 8','if not exist "%RA3_CONTEXT%" exit /b 7',
-  'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0static.ps1"','exit /b %errorlevel%') |
+  'pwsh -NoProfile -File "%~dp0static.ps1"','exit /b %errorlevel%') |
     Set-Content -LiteralPath "$v2static\connector.cmd" -Encoding ascii
 @'
-$ctx = Get-Content -Raw -LiteralPath $env:RA3_CONTEXT | ConvertFrom-Json
+$ErrorActionPreference='Stop'
+$ctx = Get-Content -Raw -Encoding utf8 -LiteralPath $env:RA3_CONTEXT | ConvertFrom-Json
 $stage = $ctx.stagingDir
 $path = Join-Path $stage "Generated.ini"
 [IO.File]::WriteAllText($path, "enabled=1`r`n", (New-Object Text.UTF8Encoding($false)))

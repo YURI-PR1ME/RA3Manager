@@ -29,7 +29,7 @@ try {
     Build-Program B2Watcher (@('/target:winexe','/r:System.Management.dll')+$common+@('code\platform\Runtime.cs','code\platform\B2Watcher.cs'))
     Build-Program PackAdapter ($common+@('code\Engine.cs','code\platform\PackAdapter.cs'))
     Build-Program RA3Manager (@('/target:winexe',
-        '/win32manifest:code\setup.manifest','/win32icon:code\Corona.ico','/r:System.Drawing.dll','/r:System.Windows.Forms.dll')+$model+@('code\Controls.cs','code\Manager.cs'))
+        '/win32manifest:code\setup.manifest','/win32icon:code\Corona.ico','/r:System.Drawing.dll','/r:System.Windows.Forms.dll')+$model+@('code\Theme.cs','code\platform\PluginUpdate.cs','code\Controls.cs','code\Manager.cs'))
     if($LauncherSource) {
         & "$LauncherSource\Build-Executor.ps1" -Output "$Output\Runtime\RA3.exe" -MinGW $MinGW
         Copy-Item -LiteralPath "$LauncherSource\LICENSE" -Destination "$Output\Runtime\LICENSE-RA3Bar.txt"
@@ -57,7 +57,7 @@ try {
     }
     if($Tests) {
         Build-Program UiTests (@('/main:UiTests','/win32manifest:code\setup.manifest','/win32icon:code\Corona.ico',
-            '/r:System.Drawing.dll','/r:System.Windows.Forms.dll')+$model+@('code\Controls.cs','code\Manager.cs','tests\UiTests.cs'))
+            '/r:System.Drawing.dll','/r:System.Windows.Forms.dll')+$model+@('code\Theme.cs','code\platform\PluginUpdate.cs','code\Controls.cs','code\Manager.cs','tests\UiTests.cs'))
         Build-Program FakeGame @('/platform:x86','tests\FakeGame.cs')
         Build-Program Reference @('code\Engine.cs','tests\Reference.cs')
         if($LauncherSource) {

@@ -10,8 +10,7 @@ using System.Threading.Tasks;
 using System.Reflection;
 
 [assembly: AssemblyTitle("RA3 · Connector Generator")]
-[assembly: AssemblyVersion("0.2.0.0")]
-[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+[assembly: AssemblyVersion("0.3.2.0")]
 
 namespace ConnectorGenerator {
     internal sealed partial class MainForm : Form {
@@ -114,7 +113,7 @@ namespace ConnectorGenerator {
                 }
             };
             L(top,"Connector Generator",91,10,400,39,White,25,true);
-            L(top,"RA3  /  插件观察与生成      ·      0.2",93,48,410,24,Gold,13);
+            L(top,"RA3  /  插件观察与生成      ·      0.3.2",93,48,410,24,Gold,13);
             state=L(top,"●  待记录",660,23,226,38,Gold,16,true);state.TextAlign=ContentAlignment.MiddleRight;
             processView=B(top,"进程视图",505,23,143,38,ShowProcesses);
             history=B(top,"历史报告",916,23,147,38,delegate {Directory.CreateDirectory(output);Open(output);});
@@ -157,7 +156,7 @@ namespace ConnectorGenerator {
             point=B(right,"阶段快照",513,309,127,36,()=>Mark(true));
             L(right,"选择操作，可在中间补充说明。打点记录时间，快照还会对比当前文件。",18,357,617,44,Gray,13);
             var footer=Box(0,644,1090,78);
-            message=L(footer,"先选择原插件包。可直接生成，也可先录制，或从生成窗口载入已有报告。",26,10,343,56,Gray,14);
+            message=L(footer,"先选择原插件包。可手工编辑规则，也可载入录制报告或规则项目。",26,10,343,56,Gray,14);
             share=B(footer,"定位 Agent 包",376,17,131,44,delegate {
                 string zip=last+".zip";
                 if(!File.Exists(zip))throw new IOException("找不到报告压缩包");

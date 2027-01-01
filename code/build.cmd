@@ -12,5 +12,5 @@ if errorlevel 1 exit /b 1
 if errorlevel 1 exit /b 1
 "%CSC%" %BASE% /out:PackAdapter.exe %CORE% Engine.cs platform\PackAdapter.cs
 if errorlevel 1 exit /b 1
-"%CSC%" %BASE% /target:winexe /win32manifest:setup.manifest /win32icon:Corona.ico /r:System.Drawing.dll /r:System.Windows.Forms.dll /out:RA3Manager.exe %CORE% Engine.cs platform\Profiles.cs platform\Locations.cs platform\Catalog.cs platform\Transaction.cs platform\Deployment.cs platform\Runtime.cs platform\RuntimeWatch.cs Controls.cs Manager.cs
+"%CSC%" %BASE% /target:winexe /win32manifest:setup.manifest /win32icon:Corona.ico /r:System.Drawing.dll /r:System.Windows.Forms.dll /out:RA3Manager.exe %CORE% Engine.cs platform\Profiles.cs platform\Locations.cs platform\Catalog.cs platform\Transaction.cs platform\Deployment.cs platform\Runtime.cs platform\RuntimeWatch.cs Theme.cs platform\PluginUpdate.cs Controls.cs Manager.cs
 exit /b %errorlevel%

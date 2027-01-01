@@ -47,6 +47,8 @@ namespace ConnectorGenerator {
         }
         static void Infer(Evidence d) {
             var notes=d.Suggestions;
+            bool installer=d.Entry!=null&&InstallerResources.LooksLikeInstaller(d.Entry);
+            if(installer)notes.Add("A 类安装器候选。先核对安装产物，可在生成窗口按安装器分析内置离线资源。不要把一次安装设为每局运行。");
             var changes=d.Final.Changes;
             var mapped=changes.Where(c=>Candidate(c)&&c.Sources.Length>0).ToList();
             var other=changes.Where(c=>Candidate(c)&&c.Sources.Length==0).ToList();
@@ -57,10 +59,8 @@ namespace ConnectorGenerator {
             var externalChanges=changes.Where(c=>OutsideGame(c)&&RootOf(c.Path)!="插件").ToList();
             var game=d.Events.FirstOrDefault(e=>e.Kind=="发现游戏"||e.Kind=="游戏已在运行");
             var started=d.Events.Where(e=>e.Kind=="进程已在运行"&&(e.Subject.StartsWith("插件/")||Scope.Eq.Equals(e.Subject,d.Entry))).ToList();
-            bool adjutant=d.PluginFiles.Any(p=>p.Value.Sha256==AdjutantProfile.Sha);
             int games=d.Events.Count(e=>e.Kind=="发现游戏"||e.Kind=="游戏已在运行");
             if(started.Count>0)notes.Add("录制前已有程序 · "+Examples(started.Select(e=>e.Subject))+"。本轮看到 "+games+" 次游戏进程。常驻程序可能在每次游戏创建后执行操作，启动器的打开时间不能确定加载阶段。");
-            if(adjutant)notes.Add("B2 · 已按原包摘要识别 RA3 副官 2.9.1 统一版。使用 enable late 接收本局 PID。面板启动不代表已加载。主菜单选择模式并加载后，通过本局副官状态日志核对连接。启动器支持重复游戏会话。");
             var found=d.Events.Where(e=>e.Kind=="发现进程" && (e.Subject.StartsWith("插件/")||Scope.Eq.Equals(e.Subject,d.Entry))).ToList();
             if(gameMapped.Count>0)notes.Add("A · 直接复制候选。"+Examples(gameMapped.Select(c=>c.Path))+
                 " 与插件目录基线中的文件内容一致。确认离线复制即可生效后，把来源和目标写入 claims。若有多个同内容来源，先确认版本。");
@@ -77,7 +77,7 @@ namespace ConnectorGenerator {
                 notes.Add("阶段快照中有结束时已恢复的变化。检查是否属于每局准备和退出清理，避免直接当作永久部署。");
             if(d.Entry!=null && new[]{".bat",".cmd",".ps1",".vbs",".js"}.Contains(Path.GetExtension(d.Entry).ToLowerInvariant()))
                 notes.Add("所选入口是脚本。可在进程视图手动关联目录外的解释器。仅凭进程名无法判断运行了哪个脚本。");
-            if(adjutant)notes.Add("如果没有 RA3Runtime/Logs 的本次会话记录，检查是否从已部署的 RA3.exe 启动。绕过 Executor 的启动路径不会触发 B2。");
+            if(installer)notes.Add("在线安装可能使用与内置资源不同的版本，请分别核对摘要。");
             else if(game==null)notes.Add("运行阶段未判定。本轮没有观察到游戏目录内的 .game 进程。如需区分 B1 和 B2，请从游戏启动前开始记录，覆盖主菜单、实际功能和游戏退出。");
             else {
                 var early=found.Where(e=>e.Ms<game.Ms).ToList();

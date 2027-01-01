@@ -93,13 +93,17 @@ class Smoke {
                 Assert(!d.RelatedProcesses.Any(x=>x.Relation=="仅本机"),"session data minimized");
                 Console.WriteLine(d.ProcessMode);
                 var generator=new Builder(p,Builder.ReadReport(Path.Combine(dir,"evidence.json")));
-                var dest=generator.Export(Path.Combine(home,"Generated"),"demo","Example","1.0.0","extra","Extra","","",generator.Rows.ToArray(),true);
+                var project=generator.Recipe;
+                project.Id="demo";project.ExternalId="extra";
+                Assert(project.Files.Count==2&&project.Files.All(f=>!f.Selected),"INI replacements unchecked by default");
+                foreach(var row in project.Files)row.Selected=true;
+                var dest=PackageCompiler.Export(generator.Root,project,Path.Combine(home,"Generated"),true);
                 string outputJson=File.ReadAllText(Path.Combine(dest,"demo","plugin.json"));
                 Assert(outputJson.Contains("\"schemaVersion\":2")&&outputJson.Contains("\"location\":\"extra\"")
                     && outputJson.Contains("\"location\":\"game\"")&& !outputJson.Contains("connector.cmd"),"direct v2");
                 Assert(File.Exists(Path.Combine(dest,"demo.zip")),"installable ZIP");
                 bool risk=false;
-                try {generator.Export(home,"demo","Example","1.0.0","extra","Extra","","",generator.Rows.ToArray(),false);}
+                try {PackageCompiler.Export(generator.Root,project,home,false);}
                 catch(InvalidDataException){risk=true;}
                 Assert(risk,"whole configuration copy requires confirmation");
                 Assert(Portable.AppendDirective(Encoding.UTF8.GetBytes("mine=1\n"),Encoding.UTF8.GetBytes("add-big abc.big\r\n"))
@@ -109,6 +113,7 @@ class Smoke {
                 Assert(escaped,"path traversal refused");
                 Console.WriteLine("REPORT "+dir);
             }
+            Recipes.Run(home);
             var shared=new Scope(new Options {Plugin=Path.Combine(data,"ra3_1.12.game"), Game=game, Output=output});
             Assert(shared.Relative(Path.Combine(data,"ra3_1.12.game"))=="游戏/Data/ra3_1.12.game","shared game Data");
             string log=Path.Combine(game,"RA3Runtime","Logs","case");

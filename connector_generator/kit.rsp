@@ -32,3 +32,5 @@
 /resource:kit\contracts\v2\Test-Contracts.ps1,kit/contracts/v2/Test-Contracts.ps1
 /resource:kit\README_FIRST.md,kit/README_FIRST.md
 /resource:kit\verify.py,kit/verify.py
+/resource:kit\contracts\v1\plugin.schema.json,plugin.schema.json
+/resource:kit\contracts\v2\plugin.schema.json,plugin.v2.schema.json

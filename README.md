@@ -36,7 +36,8 @@ Connector Generator 的源码和独立测试在 [connector_generator](connector_
 
 | 文件 | 职责 |
 |---|---|
-| [Manager.cs](code/Manager.cs)、[Controls.cs](code/Controls.cs) | WinForms 界面、按清单生成控件、手动按钮 |
+| [Manager.cs](code/Manager.cs)、[Controls.cs](code/Controls.cs)、[Theme.cs](code/Theme.cs) | WinForms 界面、可缩放布局与窗口记忆、按清单生成控件、手动按钮、主题与外观偏好 |
+| [PluginUpdate.cs](code/platform/PluginUpdate.cs) | 每插件更新地址、记忆脚本检测与来源摘要 |
 | [Profiles.cs](code/platform/Profiles.cs)、[Catalog.cs](code/platform/Catalog.cs) | 导入旧 INI、档位读写、扫描、依赖排序和冲突检测 |
 | [Deployment.cs](code/platform/Deployment.cs)、[Transaction.cs](code/platform/Transaction.cs) | 独立暂存、快照、初始备份、校验与恢复 |
 | [Locations.cs](code/platform/Locations.cs) | 位置声明合并、本机绑定、标记与路径校验 |
@@ -47,12 +48,25 @@ Connector Generator 的源码和独立测试在 [connector_generator](connector_
 | [B2Watcher.cs](code/platform/B2Watcher.cs) | 第三方启动器下的独立 B2 监听器 |
 | [Plugin.cs](code/platform/Plugin.cs)、[Json.cs](code/platform/Json.cs) | 清单语义、路径校验和嵌入的 v1/v2 共八份 Schema |
 | [PackAdapter.cs](code/platform/PackAdapter.cs)、[Engine.cs](code/Engine.cs) | 复用原有资源校验、生成算法和九文件备份读取 |
-| [connector_generator](connector_generator/) | 插件行为观察、报告生成和 v1/v2 交接材料 |
+| [connector_generator](connector_generator/) | 插件行为观察、报告生成、v1/v2 交接材料和 connector 包的更新记忆 |
 | [local13](local13/) | 单机辅助与加载器源码 |
 
 ## 运行与恢复
 
 Manager 将首次备份和已应用记录保存在 `Backup/<安装目录标识>/Platform`。备份按内容摘要保存。首次接管旧目录时读取原九文件清单，保留原清单及文件。应用前先检查目标冲突并生成暂存文件。原始快照、运行包和新状态均参加事务。提交中断时保留 Pending.json。恢复时如发现既不同于提交前又不同于提交后的内容，将停止并保留现场。
+
+管理器窗口可以缩放和最大化，位置、大小与列表分栏比例自动记住。顶部“外观”可切换深色、浅色或透明主题，修改强调色、字号、控件密度、窗口不透明度和列表宽度；透明主题通过窗口不透明度实现。外观偏好保存在本机 `Config/Ui.v1.json`，不随档位导出；损坏或越界的值按默认值或边界值处理。窗口最小尺寸随字号和密度缩放。
+
+## 插件更新
+
+Connector Generator 生成的 connector 包在解压目录和安装 ZIP 中都带有 `ra3-update/` 更新记忆：`update-plan.json`（导出时的规则）、`update.cmd`（管理器运行的脚本）和 `UpdateAdapter.exe`（独立更新器）。这些文件不写入 `plugin.json` 的 `resources`，不会随部署进入游戏目录。
+
+插件详情页的“更新”区可以为每个插件填写更新地址，也可以留空。地址与上次来源摘要保存在插件文件夹的 `ra3-update.json`，把插件文件夹复制给别人时会一并带走。
+
+- “检查更新”从 http/https 地址下载到本机 `Updates/<插件 ID>/`。插件带更新记忆时，由记忆脚本按旧规则核对下载内容；没有记忆脚本时只报告下载结果。
+- “快捷更新”选择已下载的 zip、安装器、单个文件或解压后的文件夹，填写新版本号后运行插件自带的更新脚本。它只读取规则声明的相对路径、重新计算摘要并生成新 connector，再替换 `Plugins/<插件 ID>`；旧版本保存在 `Backup/PluginUpdates/`，更新地址保留。
+- 新版原包需要保持规则中的相对路径（安装器可以更换文件名）。未勾选的文件在新版中消失会被丢弃；勾选文件缺失、`manifest.json` 结构变化或安装资源无法匹配时会拒绝，需要回到 Generator 重新适配。支持 zip、安装器和目录，7z/rar 需先解压。
+- 更新只修改插件包，不修改游戏目录；更新后请在管理器中重新应用配置。更新脚本与 connector 一样以当前用户权限运行，管理器不验证来源签名，只应填写可信的更新地址并选择可信的更新包。
 
 插件声明的外部位置由用户在管理器中选择，绑定按游戏安装环境保存在 `Config/Locations.v1.json`，不随档位导出。外部目标只管理 `claims` 中声明的文件；路径变化、缺失标记或不可用目录会阻止应用。B 类运行任务的路径在应用时写入 `runtime.json`，Executor 在管理器关闭后仍使用该绑定；运行期对外部目录的动态写入不在事务内。v1 插件继续有效，外部目录需要协议 v2。
 

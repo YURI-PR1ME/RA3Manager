@@ -5,16 +5,6 @@ using System.Windows.Forms;
 
 namespace CoronaPack
 {
-    internal static class Palette
-    {
-        internal static readonly Color Ink = Color.FromArgb(244, 240, 232);
-        internal static readonly Color Muted = Color.FromArgb(179, 177, 172);
-        internal static readonly Color Accent = Color.FromArgb(230, 188, 114);
-        internal static readonly Color Pale = Color.FromArgb(58, 47, 40);
-        internal static readonly Color Edge = Color.FromArgb(79, 79, 83);
-        internal static readonly Color Error = Color.FromArgb(255, 130, 115);
-    }
-
     // Leave the native drop-down, keyboard navigation and item selection intact.
     internal sealed class ChoiceBox : ComboBox
     {
@@ -37,15 +27,16 @@ namespace CoronaPack
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            g.Clear(Enabled ? Color.FromArgb(21,22,25) : Color.FromArgb(41,42,46));
+            var skin = Palette.Current;
+            g.Clear(Enabled ? skin.Field : skin.FieldDisabled);
             int inset = Math.Max(3,Height/3);
-            using (var pen = new Pen(Focused ? Palette.Accent : Color.FromArgb(88,87,89),Math.Max(1,Height/24f)))
+            using (var pen = new Pen(Focused ? skin.Accent : skin.FieldBorder,Math.Max(1,Height/24f)))
                 g.DrawRectangle(pen,0,0,Width-1,Height-1);
             TextRenderer.DrawText(g,Text,Font,new Rectangle(inset,0,Width-inset*4,Height),
-                Enabled ? Palette.Ink : Palette.Muted,
+                Enabled ? skin.Ink : skin.Muted,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var pen = new Pen(Enabled ? Palette.Accent : Palette.Muted,Math.Max(1.5f,Height/17f)))
+            using (var pen = new Pen(Enabled ? skin.Accent : skin.Muted,Math.Max(1.5f,Height/17f)))
             {
                 float x = Width-inset*1.6f, y = Height/2f, dx = Height*.15f;
                 g.DrawLines(pen,new[] { new PointF(x-dx,y-.45f*dx), new PointF(x,y+.45f*dx), new PointF(x+dx,y-.45f*dx) });
@@ -73,17 +64,19 @@ namespace CoronaPack
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
+            var skin = Palette.Current;
             g.Clear(BackColor);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var state = g.Save();
             g.ScaleTransform(Width / 56f, Height / 36f);
-            Color track = Checked ? Color.FromArgb(185,43,44) : Palette.Edge;
+            Color track = Checked ? skin.ToggleOn : skin.Track;
             using (var p = new Pen(track, 24) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                 g.DrawLine(p, 17, 18, 39, 18);
-            g.FillEllipse(Brushes.White, Checked ? 30 : 8, 9, 18, 18);
+            using (var knob = new SolidBrush(skin.Knob))
+                g.FillEllipse(knob, Checked ? 30 : 8, 9, 18, 18);
             if (Checked)
             {
-                using (var p = new Pen(Color.Maroon, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                using (var p = new Pen(skin.Tick, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                     g.DrawLines(p, new[] { new Point(35,18), new Point(38,21), new Point(43,15) });
             }
             g.Restore(state);
@@ -102,10 +95,11 @@ namespace CoronaPack
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
+            var skin = Palette.Current;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.ScaleTransform(Width / 40f, Height / 40f);
-            using (var fill = new SolidBrush(Palette.Pale)) g.FillEllipse(fill, 1, 1, 38, 38);
-            using (var p = new Pen(Palette.Accent, 1.9f) {
+            using (var fill = new SolidBrush(skin.Pale)) g.FillEllipse(fill, 1, 1, 38, 38);
+            using (var p = new Pen(skin.Accent, 1.9f) {
                 StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
             {
                 switch (kind)
@@ -144,5 +138,33 @@ namespace CoronaPack
                 }
             }
         }
+    }
+
+    // Drag handle between the plugin list and the detail pane. The window keeps
+    // the split position; this control only draws the grip and reports hover.
+    internal sealed class SplitGrip : Control
+    {
+        bool hot,dragging;
+        internal SplitGrip()
+        {
+            TabStop = false;
+            Cursor = Cursors.SizeWE;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.ResizeRedraw |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
+        }
+        internal bool Dragging { get { return dragging; } set { if (dragging == value) return; dragging = value; Invalidate(); } }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            var skin = Palette.Current;
+            g.Clear(BackColor);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float x = Width / 2f, half = Math.Max(12f, Math.Min(30f, Height / 14f));
+            using (var p = new Pen(hot || dragging ? skin.Accent : skin.Edge, Math.Max(2f, Width / 8f)) {
+                StartCap = LineCap.Round, EndCap = LineCap.Round })
+                g.DrawLine(p, x, Height / 2f - half, x, Height / 2f + half);
+        }
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hot = true; Invalidate(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hot = false; Invalidate(); }
     }
 }

@@ -3,8 +3,6 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Reflection;
-using System.IO.Compression;
 using System.Collections.Generic;
 
 namespace ConnectorGenerator {
@@ -19,18 +17,11 @@ namespace ConnectorGenerator {
         public string packageId {get;set;}
         public InputFile[] files {get;set;}
     }
-    internal sealed class Mapping {
-        public string Source,Target,Hash,Kind,Area,Proof;
-        public bool Risk;
-    }
+    // Import evidence into an editable project. No file is executed or installed here.
     internal sealed class Builder {
-        public readonly List<Mapping> Rows=new List<Mapping>();
+        public readonly ConnectorRecipe Recipe=new ConnectorRecipe();
         public readonly List<string> Notes=new List<string>();
-        public readonly string Root,DefaultId,DefaultName;
-        public string DefaultVersion {get{return Session?"1.1.0":"1.0.0";}}
-        public readonly bool Declared,Session;
-        public readonly bool Corona;
-        public bool NeedsLocation {get {return Rows.Any(r=>r.Area=="附加"||r.Area=="待选");}}
+        public readonly string Root;
         public static bool ValidId(string value) {
             return value!=null&&value.Length<=64 && Regex.IsMatch(value,@"\A[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*\z") &&
                 !Regex.IsMatch(value,@"\A(?:aux|con|nul|prn|com[0-9]|lpt[0-9])(?:\.|\z)");
@@ -40,7 +31,7 @@ namespace ConnectorGenerator {
             if(ValidId(result))return result;
             using(var stream=new MemoryStream(Portable.Utf8.GetBytes(name)))return "plugin-"+Portable.Digest(stream).Substring(0,10);
         }
-        static bool Eligible(string target) {
+        public static bool Eligible(string target) {
             string first=target.Split('/')[0].ToLowerInvariant();
             if(first=="ra3.exe"||first=="ra3runtime"||first=="plugins"||first=="backup")return false;
             if(target.Split('/').Any(t=>t.StartsWith(".")||Regex.IsMatch(t,@"\A(?:logs?|cache|temp|saves?|backups?|reports|transactions)\z",RegexOptions.IgnoreCase)))return false;
@@ -48,38 +39,34 @@ namespace ConnectorGenerator {
         }
         public static Evidence ReadReport(string filename) {
             var data=Portable.Read<Evidence>(filename,33554432);
-            Portable.Require(data.Format==1 && data.Final!=null && data.Final.Changes!=null && data.PluginFiles!=null,
+            Portable.Require(data!=null && data.Format==1 && data.Events!=null && data.Points!=null &&
+                data.Final!=null && data.Final.Changes!=null && data.PluginFiles!=null &&
+                data.Events.All(e=>e!=null&&e.Subject!=null)&&data.Final.Changes.All(c=>c!=null&&c.Path!=null),
                 "需要本工具导出的 evidence.json");
             return data;
         }
-        public Builder(string entry,Evidence data) {
+        public Builder(string entry,Evidence data,bool installer=false) {
             string path=entry.Trim().Trim('"');
             Portable.Require(!String.IsNullOrWhiteSpace(path),"请先选择原插件包目录或入口文件");
-            if(File.Exists(path))path=Path.GetDirectoryName(Path.GetFullPath(path));
-            Root=Scope.Normalize(path);
-            DefaultName=Path.GetFileName(Root);
-            DefaultId=IdOf(DefaultName);
-            string[] launchers={"adjutant_launcher.exe","payload/adjutant_launcher.exe"};
-            foreach(string launcher in launchers) {
-                string candidate=Portable.Under(Root,launcher,true);
-                if(!File.Exists(candidate)||Portable.Digest(candidate)!=AdjutantProfile.Sha)continue;
-                if(data!=null)Portable.Require(data.PluginFiles.Any(p=>p.Value!=null && p.Value.Sha256==AdjutantProfile.Sha),
-                    "报告与所选副官版本不匹配");
-                Session=Declared=true;DefaultId="adjutant-launcher";DefaultName="RA3 副官 2.9.1 · 本局连接";
-                Rows.Add(new Mapping{Source=launcher,Hash=AdjutantProfile.Sha,Kind="session",Target="游戏创建后 · 检查本局连接",Area="B2",Proof="已识别 2.9.1 统一版"});
-                Notes.Add("B2 · 从部署后的 RA3.exe 启动，自动打开副官。需在主菜单选择模式并加载。只在本局日志确认连接后返回成功，最多等待 60 秒。");
-                Notes.Add("已有同 ID 插件时先保留旧版，勿同时放入两个同 ID 目录。");
-                return;
+            if(File.Exists(path)) {
+                Recipe.Entry=Portable.Relative(Path.GetFileName(path));
+                path=Path.GetDirectoryName(Path.GetFullPath(path));
             }
+            Root=Scope.Normalize(path);
+            Recipe.Name=Path.GetFileName(Root);
+            Recipe.Id=IdOf(Recipe.Name);
+            Recipe.ExternalId="extra-"+Recipe.Id.Substring(0,Math.Min(54,Recipe.Id.Length)).TrimEnd('-','.');
+            var rows=Recipe.Files;
             string manifest=Path.Combine(Root,"manifest.json");
             if(File.Exists(manifest)) {
-                var doc=Portable.Read<InputManifest>(Portable.Under(Root,"manifest.json"));
-                if(doc.schema==1 && doc.files!=null && doc.files.Length>0 && ValidId(doc.packageId)) {
-                    Declared=true;
-                    DefaultId=doc.packageId;
+                var doc=ReadManifest(Root);
+                if(doc!=null) {
+                    Recipe.ManifestHash=Portable.Digest(manifest);
+                    Recipe.Id=doc.packageId;
                     Portable.Require(doc.files.Length<=512,"清单超过 512 个目标");
-                    Corona=doc.files.Any(f=>f.target!=null && f.target.Replace('\\','/').StartsWith("CoronaData/Corona/",StringComparison.OrdinalIgnoreCase));
+                    bool corona=doc.files.Any(f=>f!=null&&f.target!=null && f.target.Replace('\\','/').StartsWith("CoronaData/Corona/",StringComparison.OrdinalIgnoreCase));
                     foreach(var f in doc.files) {
+                        Portable.Require(f!=null,"原清单有空文件项");
                         string source=Portable.Relative((f.payload??"").Replace('\\','/'));
                         string target=Portable.Relative((f.target??"").Replace('\\','/'));
                         Portable.Require(Eligible(target),"不支持该清单目标 · "+target);
@@ -93,15 +80,15 @@ namespace ConnectorGenerator {
                                 "暂仅支持 CustomConfig.txt 的 add-big 合并");
                             proof="合并 · "+Portable.Directive(File.ReadAllBytes(src));
                         }
-                        var row=new Mapping {Source=source,Hash=hash,Kind=f.kind,Target=target,Area="待选",Proof=proof};
+                        var row=new Mapping {Source=source,Hash=hash,Kind=f.kind,Target=target,Area="pending",Proof=proof};
                         if(data!=null) {
                             FileInfoAtTime prior;
-                            if(data.PluginFiles.TryGetValue("插件/"+source,out prior) && prior.Sha256!=null)
+                            if(data.PluginFiles.TryGetValue("插件/"+source,out prior) && prior!=null && prior.Sha256!=null)
                                 Portable.Require(hash==prior.Sha256,"当前资源与录制的插件版本不一致 · "+source);
                             var seen=data.Final.Changes.Where(c=>Scope.Eq.Equals(c.Path,"游戏/"+target)||Scope.Eq.Equals(c.Path,"附加/"+target)).ToList();
                             if(seen.Count==1) {
                                 var sample=seen[0];
-                                row.Area=sample.Path.Split('/')[0];
+                                row.Area=sample.Path.StartsWith("游戏/")?"game":"external";
                                 if(sample.After==null||sample.Kind=="未核实"||sample.After.Sha256==null) {
                                     row.Proof+=" · 结束状态未确认";row.Risk=true;
                                 } else if(sample.After.Sha256!=hash && f.kind=="file") {
@@ -111,17 +98,33 @@ namespace ConnectorGenerator {
                             } else if(seen.Count==0) {row.Proof+=" · 未观察到";row.Risk=true;}
                             else throw new InvalidDataException("同一目标同时出现在游戏和附加目录，请单独核对 · "+target);
                         }
-                        Rows.Add(row);
+                        rows.Add(row);
                     }
-                    var roots=Rows.Where(r=>r.Area!="待选").Select(r=>r.Area).Distinct().ToArray();
-                    if(roots.Length==1)foreach(var row in Rows.Where(r=>r.Area=="待选"))row.Area=roots[0];
-                    if(Corona&&Rows.All(r=>r.Area=="待选"))foreach(var row in Rows)row.Area="附加";
+                    var roots=rows.Where(r=>r.Area!="pending").Select(r=>r.Area).Distinct().ToArray();
+                    if(roots.Length==1)foreach(var row in rows.Where(r=>r.Area=="pending"))row.Area=roots[0];
+                    if(corona) {
+                        Recipe.ExternalId="corona";Recipe.ExternalLabel="日冕客户端根目录";
+                        Recipe.Markers="CoronaLauncher.exe;tools;CoronaData/Corona";
+                        if(rows.All(r=>r.Area=="pending"))foreach(var row in rows)row.Area="external";
+                    }
                     Notes.Add("已读取 manifest.json。仅处理 files 声明，未执行安装脚本，不包含额外启动逻辑。");
                     return;
                 }
-                throw new InvalidDataException("不能确定 manifest.json 的安装规则。仅支持 schema 1、packageId 和 files 清单。");
+                Notes.Add("未识别此 manifest.json 的格式。请从原包手工添加文件，或载入录制报告。");
             }
-            Portable.Require(data!=null,"此目录没有兼容的 manifest.json。请先录制插件安装过程，或载入先前的 evidence.json。");
+            if(Recipe.Entry.Length==0) {
+                var candidates=Directory.EnumerateFiles(Root,"*.exe").Where(InstallerResources.LooksLikeInstaller).Take(2).ToArray();
+                if(candidates.Length==1)Recipe.Entry=Portable.Relative(Path.GetFileName(candidates[0]));
+            }
+            if(installer||InstallerResources.LooksLikeInstaller(Recipe.Entry)) {
+                Portable.Require(Scope.Eq.Equals(Path.GetExtension(Recipe.Entry),".exe"),"请先在主窗口选择具体安装器 EXE");
+                ImportInstaller(data);
+                return;
+            }
+            if(data==null) {
+                if(!SuggestLauncher())Notes.Add("可手工添加部署文件、独立 EXE 或已实现 Manager 协议的 .cmd 入口。");
+                return;
+            }
             var sources=data.PluginFiles.Where(p=>p.Key.StartsWith("插件/")&&p.Value!=null&&p.Value.Bytes>0&&p.Value.Sha256!=null)
                 .ToLookup(p=>p.Value.Sha256,p=>p.Key.Substring(3));
             foreach(var c in data.Final.Changes) {
@@ -135,106 +138,86 @@ namespace ConnectorGenerator {
                 }
                 string rel=Portable.Relative(matches[0]);
                 Portable.Require(Portable.Digest(Portable.Under(Root,rel))==c.After.Sha256,"原资源已变化 · "+rel);
-                bool risk=c.Before!=null||Regex.IsMatch(target,@"\.(?:ini|json|cfg|txt|xml|config|bat|cmd|ps1|exe|game|vbs|js)\z",RegexOptions.IgnoreCase);
-                Rows.Add(new Mapping {Source=rel,Target=target,Hash=c.After.Sha256,Area=c.Path.Split('/')[0],Kind="file",
+                bool risk=c.Before!=null||Regex.IsMatch(target,@"\.(?:ini|json|cfg|txt|xml|config|bat|cmd|ps1|exe|dll|game|vbs|js)\z",RegexOptions.IgnoreCase);
+                rows.Add(new Mapping {Source=rel,Target=target,Hash=c.After.Sha256,Area=c.Path.StartsWith("游戏/")?"game":"external",Kind="file",Selected=!risk,
                     Proof=risk?"整文件替换 · 需确认":"唯一 SHA-256 匹配",Risk=risk});
             }
             Notes.Add("仅列出最终差异中可唯一匹配的文件。配置、已有文件和程序默认不选。整文件复制不能保留原配置。");
             if(data.Events.Any(e=>e.Subject.StartsWith("插件/") && (e.Kind=="进程已在运行"||e.Kind=="发现进程")))Notes.Insert(0,"本轮还有插件进程。此适配包只覆盖已选文件，不能自动复现每局操作。");
             if(data.Points.Count>0)Notes.Add("阶段快照仅作参考。结束前已还原的文件不自动部署。");
-            if(Rows.Count==0)Notes.Insert(0,"未找到可靠映射。请从安装前重新录制，或补充原始清单。");
+            if(rows.Count==0&&!SuggestLauncher())Notes.Insert(0,"未找到可靠映射。请手工添加规则或重新录制。");
         }
-        static void Write(string path,string text) {File.WriteAllText(path,text,Portable.Utf8);}
-        public string Export(string output,string id,string name,string version,string external,string label,
-                             string defaultArea,string markerText,Mapping[] selected,bool confirmed) {
-            Portable.Require(ValidId(id),"插件 ID 请用小写英文字母开头，最多 64 位，可用数字、短横线和点");
-            Portable.Require(!String.IsNullOrWhiteSpace(name)&&name.Length<=128&&!name.Any(Char.IsControl),"请填写插件名称，最多 128 个字符");
-            Portable.Require(version.Length<=32&&Regex.IsMatch(version,@"\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\z"),"版本号应为三段数字");
-            Portable.Require(selected.Length>0&&selected.Length<=512 && selected.Distinct().Count()==selected.Length &&
-                selected.All(Rows.Contains) && (!Declared||selected.Length==Rows.Count),"请勾选需要的文件。已识别的清单必须完整导出");
-            Portable.Require(confirmed||!selected.Any(r=>r.Risk),"有待确认的文件，请先核实版本和覆盖方式");
-            Func<Mapping,string> area=r=>r.Area=="待选"?defaultArea:r.Area;
-            Portable.Require(Session||selected.All(r=>area(r)=="游戏"||area(r)=="附加"),"请先指定安装根目录");
-            bool outside=selected.Any(r=>area(r)=="附加");
-            bool generated=!Session&&selected.Any(r=>r.Kind!="file");
-            int protocol=outside?2:1;
-            var manifest=new Dictionary<string,object>{{"schemaVersion",protocol},{"id",id},{"name",name},{"version",version},
-                {"lifecycle",new { @static=true,runtime="none"}}};
-            if(outside) {
-                Portable.Require(ValidId(external)&&external!="game"&&!String.IsNullOrWhiteSpace(label)&&label.Length<=128,
-                    "附加位置需要有效的 ID（game 保留）和名称");
-                var loc=new Dictionary<string,object>{{"id",external},{"role","target"},{"kind","directory"},{"label",label}};
-                var markers=markerText.Split(new[]{';','；'},StringSplitOptions.RemoveEmptyEntries)
-                    .Select(m=>Portable.Relative(m.Trim().Replace('\\','/'))).Distinct(Scope.Eq).ToArray();
-                if(markers.Length>0)loc.Add("markers",markers);
-                manifest.Add("locations",new[]{loc});
+        void ImportInstaller(Evidence data) {
+            string stem=Path.GetFileNameWithoutExtension(Recipe.Entry);
+            string title=Regex.Replace(stem,@"(?i)[ _.-]*(?:installer|install|setup|安装器|安裝器|安装包)$","").TrimEnd(' ','_','-','.');
+            var version=Regex.Match(title,@"(?i)(?:^|[_ -])v?((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))$");
+            if(version.Success) {
+                Recipe.Version=version.Groups[1].Value;
+                title=title.Substring(0,version.Index);
             }
-            var operations=new List<OperationRow>();
-            var claims=new List<Dictionary<string,string>>();
-            foreach(var row in selected) {
-                string where=area(row)=="附加"?external:"game";
-                string target=Portable.Relative(row.Target);
-                Portable.Require(Eligible(target),"目标为保留路径或临时文件");
-                Portable.Require(!operations.Any(o=>o.location==where && (Scope.Eq.Equals(o.target,target)||
-                    o.target.StartsWith(target+"/",StringComparison.OrdinalIgnoreCase)||target.StartsWith(o.target+"/",StringComparison.OrdinalIgnoreCase))),
-                    "目标重复或相互包含 · "+target);
-                string relative=Session?"payload/adjutant_launcher.exe":Portable.Relative("payload/"+operations.Count.ToString("D3")+"/"+Path.GetFileName(row.Source));
-                var claim=new Dictionary<string,string>{{"target",target}};
-                if(outside)claim["location"]=where;
-                if(!generated)claim["source"]=relative;
-                claims.Add(claim);
-                operations.Add(new OperationRow {source=relative,target=target,location=where,kind=row.Kind,sha256=row.Hash});
-            }
-            if(!Session)manifest.Add("claims",claims);
-            string outputDir=Directory.CreateDirectory(output).FullName;
-            Portable.Require(!new Root("",outputDir).Contains(Root),"请勿把原插件放在输出目录中");
-            Portable.Regular(outputDir);
-            string dest=Path.Combine(outputDir,DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,8));
-            string stage=dest+".partial";
-            string folder=Path.Combine(stage,id);
-            Portable.Require(!Directory.Exists(stage)&&!Directory.Exists(dest),"输出目录已存在");
-            Directory.CreateDirectory(folder);
-            for(int i=0;i<operations.Count;i++) {
-                string src=Portable.Under(Root,selected[i].Source);
-                string to=Portable.Under(folder,operations[i].source,true);
-                Directory.CreateDirectory(Path.GetDirectoryName(to));
-                File.Copy(src,to,false);
-                Portable.Require(Portable.Digest(to)==operations[i].sha256,"复制过程中资源发生变化 · "+selected[i].Source);
-            }
-            if(Session) {
-                manifest["lifecycle"]=new {@static=false,runtime="late"};
-                manifest["connector"]=new {command=new[]{"connector.cmd"},timeoutMs=90000};
-                manifest["resources"]=new[]{"SessionAdapter.exe","session.json","payload/adjutant_launcher.exe"};
-                manifest["ui"]=new {buttons=new[]{new {label="检查本局连接",action="check",requiresGame=true}}};
-                Write(Path.Combine(folder,"session.json"),Portable.Encode(new {pluginId=id,pluginVersion=version}));
-                Write(Path.Combine(folder,"connector.cmd"),"@echo off\r\n.\\SessionAdapter.exe\r\nexit /b %errorlevel%\r\n");
-                using(var input=typeof(Builder).Assembly.GetManifestResourceStream("adapter/SessionAdapter.exe"))
-                using(var bin=new FileStream(Path.Combine(folder,"SessionAdapter.exe"),FileMode.CreateNew,FileAccess.Write))input.CopyTo(bin);
-            } else if(generated) {
-                manifest["connector"]=new {command=new[]{"connector.cmd"},timeoutMs=60000};
-                manifest["resources"]=new[]{"StaticAdapter.exe","static-plan.json"}.Concat(operations.Select(o=>o.source)).ToArray();
-                Write(Path.Combine(folder,"static-plan.json"),Portable.Encode(new StaticPlan{id=id,version=version,schemaVersion=protocol,files=operations.ToArray()}));
-                Write(Path.Combine(folder,"connector.cmd"),"@echo off\r\n.\\StaticAdapter.exe\r\nexit /b %errorlevel%\r\n");
-                using(var input=typeof(Builder).Assembly.GetManifestResourceStream("adapter/StaticAdapter.exe"))
-                using(var bin=new FileStream(Path.Combine(folder,"StaticAdapter.exe"),FileMode.CreateNew,FileAccess.Write))input.CopyTo(bin);
-            }
-            Write(Path.Combine(folder,"plugin.json"),Portable.Encode(manifest));
-            Write(Path.Combine(stage,"生成说明.txt"),name+"  "+version+"  ·  Connector v"+protocol+(Session?"  ·  B2 游戏创建后运行\r\n":"  ·  A 类静态部署\r\n")+
-                (Session?"以本局 PID 和副官日志为准，主菜单需手动选择加载。副官可能显示系统权限提示。":generated?"静态生成和 add-big 配置合并。":"纯复制清单，由管理器直接部署，无需脚本。")+
-                "\r\n解压 ZIP 到 Manager 的 Plugins，刷新插件。"+(outside?"在外部目录绑定 "+external+"。":"")+
-                "\r\n仅核对资源摘要，未运行原始插件或验证游戏功能。未识别的动作不包含在内。\r\n"+
-                String.Join("\r\n",selected.Select((r,i)=>(Session?"B2":operations[i].location)+"/"+r.Target+"  ←  "+r.Source+"  "+r.Proof))+
-                "\r\n"+String.Join("\r\n",Notes));
-            using(var file=File.Open(Path.Combine(stage,id+".zip"),FileMode.CreateNew))
-            using(var zip=new ZipArchive(file,ZipArchiveMode.Create,false,Encoding.UTF8)) {
-                foreach(string item in Directory.GetFiles(folder,"*",SearchOption.AllDirectories)) {
-                    string path=id+"/"+item.Substring(folder.Length+1).Replace('\\','/');
-                    using(var input=File.OpenRead(item))
-                    using(var destFile=zip.CreateEntry(path,CompressionLevel.Optimal).Open())input.CopyTo(destFile);
+            Recipe.Name=(title.Length>0?title:stem)+" · 离线资源";
+            Recipe.Id=IdOf((title.Length>0?title:stem)+"-offline");
+            Notes.Add("A 类安装器 · 仅分析内置离线资源。部署路径为候选，请核对版本和目标并勾选。不会运行安装器或下载文件。");
+            InstallerResources installer;
+            try {installer=new InstallerResources(Root,Recipe.Entry);}
+            catch(InvalidDataException e){Notes.Add(e.Message);installer=null;}
+            if(installer!=null) {
+                FileInfoAtTime prior;
+                if(data!=null&&data.PluginFiles.TryGetValue("插件/"+Recipe.Entry,out prior)&&prior!=null&&prior.Sha256!=null)
+                    Portable.Require(installer.Hash==prior.Sha256,"安装器与录制版本不一致");
+                foreach(var part in installer.Files) {
+                    string target=null,area="game",proof=null;
+                    if(data!=null) {
+                        var exact=data.Final.Changes.Where(c=>c.After!=null&&c.After.Sha256==part.Hash&&c.Kind!="未核实"&&
+                            (c.Path.StartsWith("游戏/")||c.Path.StartsWith("附加/"))&&Eligible(c.Path.Substring(3))).ToArray();
+                        if(exact.Length==1) {
+                            target=Portable.Relative(exact[0].Path.Substring(3));
+                            area=exact[0].Path.StartsWith("游戏/")?"game":"external";
+                            proof="内置资源与录制摘要一致";
+                        } else if(exact.Length>1) {
+                            Notes.Add("资源 #"+part.Id+" 与多个输出相同，请单独核实。");continue;
+                        }
+                    }
+                    if(target==null) {
+                        if(part.Name==null)continue;
+                        target="Data/"+part.Name;
+                        try {Portable.Relative(target);}catch(InvalidDataException){continue;}
+                        proof=part.Name.EndsWith(".ini",StringComparison.OrdinalIgnoreCase)?"INI 节名推测 · 待核对":"DLL 名称 · 目录待核对";
+                        if(data!=null&&data.Final.Changes.Any(c=>Scope.Eq.Equals(c.Path,"游戏/"+target))) {
+                            Notes.Add(target+" 与安装记录不符，可能是在线版或安装时生成的配置。");
+                            proof="与录制不同 · 内置版";
+                        }
+                    }
+                    Recipe.Files.Add(new Mapping{Kind="file",Source=Recipe.Entry,ResourceId=part.Id,InstallerHash=installer.Hash,ResourceName=part.Name??"",
+                        Target=target,Hash=part.Hash,Area=area,Proof=proof,Selected=false,Risk=true});
                 }
+                int missing=installer.Files.Count-Recipe.Files.Count;
+                if(missing>0)Notes.Add("还有 "+missing+" 个内置资源未能确定目标，可载入安装报告按摘要匹配。");
             }
-            Directory.Move(stage,dest);
-            return dest;
+            if(Recipe.Files.Count==0)Notes.Insert(0,"未识别出可部署的离线资源。可载入安装报告或选择解包后的目录，勿将安装器用作运行入口。");
+        }
+        bool SuggestLauncher() {
+            if(!Scope.Eq.Equals(Path.GetExtension(Recipe.Entry),".exe"))return false;
+            var row=Mapping.Manual(Root,Recipe.Entry,"","launcher","package");
+            row.Selected=false;row.Proof="独立程序候选 · 需确认";
+            Recipe.Files.Add(row);
+            Recipe.Id=IdOf(Path.GetFileNameWithoutExtension(Recipe.Entry));
+            Recipe.Name=Path.GetFileNameWithoutExtension(Recipe.Entry);
+            Recipe.Runtime="late";
+            Notes.Insert(0,"若这是每局都要打开的程序，请勾选该行。双击可填写本局日志条件。安装程序请勿勾选。");
+            return true;
+        }
+        // Unrelated third-party manifests are common. Once the supported format
+        // is identified, never downgrade malformed or stale declarations to guesses.
+        static InputManifest ReadManifest(string root) {
+            string path=Portable.Under(root,"manifest.json");
+            var raw=Portable.Read<Dictionary<string,object>>(path);
+            object schema;
+            if(raw==null||!raw.TryGetValue("schema",out schema)||!Object.Equals(schema,1)
+               ||!raw.ContainsKey("packageId")||!raw.ContainsKey("files"))return null;
+            var doc=Portable.Read<InputManifest>(path);
+            Portable.Require(doc.files!=null && doc.files.Length>0 && ValidId(doc.packageId),"原包清单中的 ID 或文件列表无效");
+            return doc;
         }
     }
 }

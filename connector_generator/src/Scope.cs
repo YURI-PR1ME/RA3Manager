@@ -99,7 +99,7 @@ namespace ConnectorGenerator {
     }
     public sealed class Evidence {
         public int Format=1;
-        public string GeneratorVersion="0.2.0";
+        public string GeneratorVersion="0.3.2";
         public string ProcessMode;
         public List<string> ExecutorChecks=new List<string>();
         public List<ProcessInfo> RelatedProcesses=new List<ProcessInfo>();
